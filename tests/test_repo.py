@@ -16,6 +16,12 @@ ORDER_PATH = ["trader-scanner", "trader-entry", "trader-exit", "trader-timemachi
               "trader-pelosi", "trader-risk", "trader-broker", "trader-alerts"]
 V1_ONLY = ["trader-copycat", "trader-screener", "trader-tax", "trader-rebalance"]
 
+# India (NSE/BSE) pack: a parallel, independent port of the scanner/entry/exit trio above for
+# Indian markets -- separate code, separate trader/india/ files. Does not touch the US skills
+# or their trader/ files; added here only so the repo-structure tests below still cover every
+# top-level folder.
+INDIA_SKILLS = ["trader-scanner-india", "trader-entry-india", "trader-exit-india"]
+
 
 def frontmatter(path):
     with open(path, encoding="utf-8") as fh:
@@ -36,11 +42,11 @@ class Repo(unittest.TestCase):
     def test_eleven_skill_folders_at_the_root(self):
         found = sorted(d for d in os.listdir(ROOT)
                        if os.path.isfile(os.path.join(ROOT, d, "SKILL.md")))
-        self.assertEqual(found, sorted(SKILLS))
+        self.assertEqual(found, sorted(SKILLS + INDIA_SKILLS))
 
     def test_root_matches_the_reel(self):
         root = sorted(d for d in os.listdir(ROOT) if not d.startswith(".git"))
-        self.assertEqual(root, sorted([".claude-plugin", "LICENSE", "README.md", "tests"] + SKILLS))
+        self.assertEqual(root, sorted([".claude-plugin", "LICENSE", "README.md", "tests"] + SKILLS + INDIA_SKILLS))
 
     def test_frontmatter_name_and_description(self):
         for s in SKILLS:
@@ -56,6 +62,39 @@ class Repo(unittest.TestCase):
             low = " ".join(text.lower().split())
             self.assertIn("not financial advice", low, s)
             self.assertIn("yes", low, s)
+
+    def test_india_frontmatter_name_and_description(self):
+        for s in INDIA_SKILLS:
+            fm, text = frontmatter(os.path.join(ROOT, s, "SKILL.md"))
+            self.assertIn("name: %s\n" % s, fm + "\n", s)
+            self.assertRegex(fm, r"description: ", s)
+            self.assertGreater(len(fm), 200, "%s description is too thin" % s)
+            self.assertGreater(len(text.splitlines()), 60, s)
+
+    def test_india_skills_carry_the_safety_rule(self):
+        # the whole India trio sits on the way to an order, same as its US counterparts
+        for s in INDIA_SKILLS:
+            _, text = frontmatter(os.path.join(ROOT, s, "SKILL.md"))
+            low = " ".join(text.lower().split())
+            self.assertIn("not financial advice", low, s)
+            self.assertIn("yes", low, s)
+
+    def test_india_skills_are_independent_of_the_us_skills(self):
+        # the point of the India port: separate code, separate trader/india/ files -- never
+        # the same trader/*.json path, and no cross-import of the US scripts.
+        pairs = {"trader-scanner-india": "trader-scanner", "trader-entry-india": "trader-entry",
+                 "trader-exit-india": "trader-exit"}
+        for india, us in pairs.items():
+            india_py = [f for f in os.listdir(os.path.join(ROOT, india)) if f.endswith(".py")]
+            for f in india_py:
+                with open(os.path.join(ROOT, india, f), encoding="utf-8") as fh:
+                    src = fh.read()
+                self.assertNotIn("trader/watchlist.json", src, f)
+                self.assertNotIn("trader/entry.json", src, f)
+                self.assertNotIn("trader/plan.json", src, f)
+                self.assertNotIn("trader/universe.txt", src, f)
+                self.assertNotIn("trader/config.json", src, f)
+                self.assertNotIn("import %s" % us.replace("-", "_"), src, f)
 
     def test_plugin_manifest_points_at_the_root_skills(self):
         with open(os.path.join(ROOT, ".claude-plugin", "plugin.json")) as fh:
@@ -103,6 +142,23 @@ class Repo(unittest.TestCase):
     def test_every_tool_runs_on_python_3_8(self):
         # no 3.9+ only modules or syntax in the tools (the README promises 3.8)
         for s in SKILLS:
+            folder = os.path.join(ROOT, s)
+            for f in os.listdir(folder):
+                if not f.endswith(".py"):
+                    continue
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    src = fh.read()
+                for bad in ("import zoneinfo", "from zoneinfo", ".removeprefix(", ".removesuffix(",
+                            "match ", "list[", "dict[", "tuple["):
+                    if bad == "match ":
+                        self.assertNotRegex(src, r"(?m)^\s+match \w+.*:$", "%s/%s" % (s, f))
+                    elif bad.endswith("["):
+                        self.assertNotRegex(src, r"(?<![\w.])%s" % re.escape(bad), "%s/%s" % (s, f))
+                    else:
+                        self.assertNotIn(bad, src, "%s/%s" % (s, f))
+
+    def test_india_tools_run_on_python_3_8(self):
+        for s in INDIA_SKILLS:
             folder = os.path.join(ROOT, s)
             for f in os.listdir(folder):
                 if not f.endswith(".py"):
